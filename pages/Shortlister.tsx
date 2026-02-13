@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Upload, Download, Play, Trash2, Search, Filter, Save, ChevronUp, ChevronDown, ArrowUpDown, Calendar, Mail, Phone, FileUp, Layers, FileText, MapPin, Briefcase, GraduationCap, Linkedin, RefreshCw, Settings2, Globe, User } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import { JobRole, Candidate } from '../types';
+import { AppSettings, JobRole, Candidate } from '../types';
 import { getJobRoles, getSettings, updateJobRole } from '../services/storage';
 import { extractTextFromPDF } from '../services/pdf';
-import { analyzeResume } from '../services/gemini';
+import { analyzeResumeUnified } from '../services/ai';
 import { Button, Badge, Input, TextArea } from '../components/ui';
 
 export const Shortlister: React.FC = () => {
@@ -15,6 +15,16 @@ export const Shortlister: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [showJobDetails, setShowJobDetails] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Provider Selection State (defaults to settings, but user can toggle)
+  const [tempProvider, setTempProvider] = useState<'gemini' | 'groq'>('gemini');
+
+  useEffect(() => {
+    const settings = getSettings();
+    if (settings.provider) {
+      setTempProvider(settings.provider);
+    }
+  }, []);
 
   // Filters & Sorting State
   const [statusMessage, setStatusMessage] = useState<string>('');
@@ -117,7 +127,23 @@ export const Shortlister: React.FC = () => {
           // Add a 2s delay before each call to respect rate limits proactively
           if (counter > 1) await new Promise(r => setTimeout(r, 2000));
 
-          await processCandidateAI(candidate, role, settings.apiKey);
+          const activeSettings = { ...settings, provider: tempProvider };
+
+
+          // Robust Model Fallback Logic
+          if (activeSettings.provider === 'groq') {
+            // If model is legacy/deprecated or from Gemini, switch to latest Llama 3.3
+            if (activeSettings.model.startsWith('gemini') ||
+              activeSettings.model.includes('llama3-') || // Catches llama3-70b-8192
+              activeSettings.model.includes('mixtral') && !activeSettings.model.includes('8x7b')) {
+
+              activeSettings.model = 'llama-3.3-70b-versatile';
+            }
+          } else if (activeSettings.provider === 'gemini' && !activeSettings.model.startsWith('gemini')) {
+            activeSettings.model = 'gemini-1.5-flash';
+          }
+
+          await processCandidateAI(candidate, role, activeSettings);
           success = true;
         } catch (error: any) {
           const errMsg = error.message || JSON.stringify(error);
@@ -144,10 +170,10 @@ export const Shortlister: React.FC = () => {
     setStatusMessage('');
   };
 
-  const processCandidateAI = async (candidate: Candidate, role: JobRole, apiKey: string) => {
+  const processCandidateAI = async (candidate: Candidate, role: JobRole, settings: AppSettings) => {
     if (!candidate.rawText) return;
     try {
-      const analysis = await analyzeResume(candidate.rawText, role, apiKey);
+      const analysis = await analyzeResumeUnified(candidate.rawText, role, settings);
       setCandidates(prev => prev.map(c =>
         c.id === candidate.id ? { ...c, analysis, isProcessing: false } : c
       ));
@@ -323,13 +349,30 @@ export const Shortlister: React.FC = () => {
                 <Upload className="w-4 h-4 mr-2" /> Upload Resumes
               </Button>
               <div className="h-8 w-px bg-gray-200 mx-1"></div>
+
+              {/* Provider Selection Toggle */}
+              <div className="flex bg-gray-100 rounded-lg p-1 border border-gray-200">
+                <button
+                  onClick={() => setTempProvider('gemini')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${tempProvider === 'gemini' ? 'bg-white text-blue-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                >
+                  Gemini
+                </button>
+                <button
+                  onClick={() => setTempProvider('groq')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all ${tempProvider === 'groq' ? 'bg-white text-orange-600 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+                >
+                  Groq
+                </button>
+              </div>
+
               <Button
                 onClick={() => handleProcess(false)}
                 disabled={isProcessing || pendingCount === 0}
-                className="whitespace-nowrap transition-all"
+                className={`whitespace-nowrap transition-all ${tempProvider === 'groq' ? 'bg-orange-600 hover:bg-orange-700 text-white' : ''}`}
               >
                 {isProcessing ? <Play className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}
-                {isProcessing ? (statusMessage || 'Processing...') : `Process New (${pendingCount})`}
+                {isProcessing ? (statusMessage || 'Processing...') : `Process (${pendingCount})`}
               </Button>
               <Button
                 variant="outline"
@@ -440,6 +483,7 @@ export const Shortlister: React.FC = () => {
                     { key: 'experience', label: 'Exp.', width: 'w-20' },
                     { key: 'education', label: 'Education', width: 'w-32' },
                     { key: 'skills', label: 'Skills & Projects', width: 'min-w-[200px]' },
+                    { key: 'remarks', label: 'AI Remarks', width: 'min-w-[200px]' },
                     { key: 'location', label: 'Location', width: 'w-24' },
                   ].map(({ key, label, width }) => (
                     <th
@@ -547,6 +591,15 @@ export const Shortlister: React.FC = () => {
                             </div>
                           )}
                         </div>
+                      </td>
+                      <td className="px-4 py-3 align-top text-xs text-gray-700">
+                        {c.analysis?.remarks ? (
+                          <div className="max-w-[200px] whitespace-normal">
+                            {c.analysis.remarks}
+                          </div>
+                        ) : c.error ? (
+                          <span className="text-red-500 text-[10px]">{c.error.slice(0, 50)}</span>
+                        ) : '-'}
                       </td>
                       <td className="px-4 py-3 align-top">
                         {c.analysis?.location && (

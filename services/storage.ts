@@ -34,7 +34,7 @@ const DEFAULT_ROLES: JobRole[] = [
 
 export const getSettings = (): AppSettings => {
   const stored = localStorage.getItem(KEYS.SETTINGS);
-  return stored ? JSON.parse(stored) : { apiKey: '' };
+  return stored ? JSON.parse(stored) : { apiKey: '', provider: 'gemini', model: 'gemini-1.5-flash' };
 };
 
 export const saveSettings = (settings: AppSettings): void => {

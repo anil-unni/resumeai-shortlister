@@ -50,5 +50,8 @@ export interface Candidate {
 }
 
 export interface AppSettings {
-  apiKey: string;
+  apiKey: string; // Gemini API Key
+  groqApiKey?: string;
+  provider: 'gemini' | 'groq';
+  model: string;
 }

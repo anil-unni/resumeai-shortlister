@@ -52,6 +52,7 @@ export const analyzeResume = async (
   resumeText: string,
   jobRole: JobRole,
   apiKey: string,
+  model: string = "gemini-1.5-flash",
   additionalInstructions?: string
 ): Promise<CandidateAnalysis> => {
 
@@ -83,7 +84,7 @@ export const analyzeResume = async (
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview", // Updated to a currently supported model version
+      model: model,
       contents: prompt,
       config: {
         responseMimeType: "application/json",
