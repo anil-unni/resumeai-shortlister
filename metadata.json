@@ -1,0 +1,5 @@
+{
+  "name": "ResumeAI Shortlister",
+  "description": "A client-side, privacy-focused resume shortlisting application using Gemini AI.",
+  "requestFramePermissions": []
+}
