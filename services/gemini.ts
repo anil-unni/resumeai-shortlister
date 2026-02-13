@@ -6,13 +6,30 @@ const candidateSchema = {
   type: Type.OBJECT,
   properties: {
     name: { type: Type.STRING, description: "Candidate's full name" },
+    gender: { type: Type.STRING, description: "Gender if explicitly stated or inferred (Male/Female/Other)" },
     email: { type: Type.STRING, description: "Candidate's email address" },
     contact: { type: Type.STRING, description: "Candidate's phone number" },
-    linkedin: { type: Type.STRING, description: "LinkedIn profile URL if available" },
-    location: { type: Type.STRING, description: "Current city or location of the candidate" },
-    currentCompany: { type: Type.STRING, description: "Most recent company or employer" },
+    linkedin: { type: Type.STRING, description: "LinkedIn profile URL" },
+    socialLinks: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: "Other social profiles like GitHub, Portfolio, Twitter"
+    },
+    location: { type: Type.STRING, description: "Current city or location" },
+    currentCompany: { type: Type.STRING, description: "Most recent company" },
     currentDesignation: { type: Type.STRING, description: "Most recent job title" },
-    education: { type: Type.STRING, description: "Highest degree or relevant education qualification" },
+    education: { type: Type.STRING, description: "Highest degree/qualification" },
+    projects: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING },
+          description: { type: Type.STRING }
+        }
+      },
+      description: "Key projects mentioned in the resume"
+    },
     experienceSummary: { type: Type.STRING, description: "Brief summary of work experience (max 50 words)" },
     yearsOfExperience: { type: Type.NUMBER, description: "Total years of professional experience" },
     skills: {

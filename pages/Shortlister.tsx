@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Upload, Download, Play, Trash2, Search, Filter, Save, ChevronUp, ChevronDown, ArrowUpDown, Calendar, Mail, Phone, FileUp, Layers, FileText, MapPin, Briefcase, GraduationCap, Linkedin, RefreshCw, Settings2 } from 'lucide-react';
+import { Upload, Download, Play, Trash2, Search, Filter, Save, ChevronUp, ChevronDown, ArrowUpDown, Calendar, Mail, Phone, FileUp, Layers, FileText, MapPin, Briefcase, GraduationCap, Linkedin, RefreshCw, Settings2, Globe, User } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { JobRole, Candidate } from '../types';
 import { getJobRoles, getSettings, updateJobRole } from '../services/storage';
@@ -17,6 +17,7 @@ export const Shortlister: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Filters & Sorting State
+  const [statusMessage, setStatusMessage] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [sortConfig, setSortConfig] = useState<{ key: string; direction: 'asc' | 'desc' }>({ key: 'score', direction: 'desc' });
@@ -87,8 +88,6 @@ export const Shortlister: React.FC = () => {
       return;
     }
 
-    // Filter candidates: if forceReprocess is true, take ALL candidates with text. 
-    // Otherwise, take only pending ones.
     const candidatesToProcess = forceReprocess
       ? candidates.filter(c => !c.error && c.rawText)
       : candidates.filter(c => !c.analysis && !c.error && c.rawText);
@@ -103,13 +102,46 @@ export const Shortlister: React.FC = () => {
     }
 
     setIsProcessing(true);
+    let counter = 0;
 
     for (const candidate of candidatesToProcess) {
-      setCandidates(prev => prev.map(c => c.id === candidate.id ? { ...c, isProcessing: true } : c));
-      await processCandidateAI(candidate, role, settings.apiKey);
+      counter++;
+      let success = false;
+      let retries = 3;
+
+      while (!success && retries > 0) {
+        setCandidates(prev => prev.map(c => c.id === candidate.id ? { ...c, isProcessing: true } : c));
+        setStatusMessage(`Processing ${counter}/${candidatesToProcess.length}: ${candidate.fileName}`);
+
+        try {
+          // Add a 2s delay before each call to respect rate limits proactively
+          if (counter > 1) await new Promise(r => setTimeout(r, 2000));
+
+          await processCandidateAI(candidate, role, settings.apiKey);
+          success = true;
+        } catch (error: any) {
+          const errMsg = error.message || JSON.stringify(error);
+
+          // Check for Quota Exceeded / Rate Limit errors
+          if (errMsg.includes('429') || errMsg.includes('quota') || errMsg.includes('RESOURCE_EXHAUSTED')) {
+            const waitTimeMatch = errMsg.match(/retry in ([\d.]+)s/);
+            const waitSeconds = waitTimeMatch ? parseFloat(waitTimeMatch[1]) : 60;
+
+            setStatusMessage(`Rate limit reached. Pausing for ${Math.ceil(waitSeconds)}s before retrying...`);
+            await new Promise(r => setTimeout(r, (waitSeconds + 2) * 1000)); // Wait + buffer
+            retries--;
+            // Don't reduce retries too aggressively on rate limits if we waited? 
+            // Actually, let's just retry.
+          } else {
+            console.error("Processing error:", error);
+            retries = 0; // Other errors, don't retry
+          }
+        }
+      }
     }
 
     setIsProcessing(false);
+    setStatusMessage('');
   };
 
   const processCandidateAI = async (candidate: Candidate, role: JobRole, apiKey: string) => {
@@ -146,15 +178,19 @@ export const Shortlister: React.FC = () => {
       'Status': c.analysis?.status || 'Pending',
       'Score': c.analysis?.score ?? 0,
       'Name': c.analysis?.name || '-',
+      'Gender': c.analysis?.gender || '-',
       'Email': c.analysis?.email || '-',
       'Phone': c.analysis?.contact || '-',
       'LinkedIn': c.analysis?.linkedin || '-',
+      'Social Links': c.analysis?.socialLinks ? c.analysis.socialLinks.join(', ') : '-',
       'Location': c.analysis?.location || '-',
       'Current Company': c.analysis?.currentCompany || '-',
       'Designation': c.analysis?.currentDesignation || '-',
       'Education': c.analysis?.education || '-',
       'Experience (Yrs)': c.analysis?.yearsOfExperience || 0,
+      'Experience Summary': c.analysis?.experienceSummary || '-',
       'Skills': c.analysis?.skills ? c.analysis.skills.join(', ') : '-',
+      'Key Projects': c.analysis?.projects ? c.analysis.projects.map(p => p.name).join(', ') : '-',
       'Remarks': c.analysis?.remarks || c.error || '-',
     }));
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -195,7 +231,9 @@ export const Shortlister: React.FC = () => {
           !valueMatches(c.analysis?.email) &&
           !valueMatches(c.analysis?.location) &&
           !valueMatches(c.analysis?.currentCompany) &&
-          !c.analysis?.skills?.some(s => s.toLowerCase().includes(lowerSearch))
+          !valueMatches(c.analysis?.gender) &&
+          !c.analysis?.skills?.some(s => s.toLowerCase().includes(lowerSearch)) &&
+          !c.analysis?.projects?.some(p => p.name.toLowerCase().includes(lowerSearch))
         ) return false;
       }
       return true;
@@ -219,6 +257,12 @@ export const Shortlister: React.FC = () => {
           break;
         case 'date':
           comparison = a.uploadedAt - b.uploadedAt;
+          break;
+        case 'gender':
+          comparison = (a.analysis?.gender || '').localeCompare(b.analysis?.gender || '');
+          break;
+        case 'location':
+          comparison = (a.analysis?.location || '').localeCompare(b.analysis?.location || '');
           break;
         default:
           comparison = 0;
@@ -282,10 +326,10 @@ export const Shortlister: React.FC = () => {
               <Button
                 onClick={() => handleProcess(false)}
                 disabled={isProcessing || pendingCount === 0}
-                className="whitespace-nowrap"
+                className="whitespace-nowrap transition-all"
               >
                 {isProcessing ? <Play className="w-4 h-4 mr-2 animate-spin" /> : <Play className="w-4 h-4 mr-2" />}
-                Process New ({pendingCount})
+                {isProcessing ? (statusMessage || 'Processing...') : `Process New (${pendingCount})`}
               </Button>
               <Button
                 variant="outline"
@@ -301,7 +345,7 @@ export const Shortlister: React.FC = () => {
         </div>
       </div>
 
-      {/* Expanded Job Criteria Panel (Absolute/Overlay or pushed down) */}
+      {/* Expanded Job Criteria Panel */}
       {showJobDetails && editingRole && (
         <div className="bg-white border border-gray-200 rounded-lg p-6 shadow-md animate-in slide-in-from-top-2">
           <div className="flex justify-between items-center mb-4">
@@ -353,7 +397,7 @@ export const Shortlister: React.FC = () => {
               <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400" />
               <input
                 type="text"
-                placeholder="Search candidates, skills, locations..."
+                placeholder="Search candidates, projects, skills, locations..."
                 className="pl-9 pr-4 py-2 w-full bg-white border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -387,21 +431,39 @@ export const Shortlister: React.FC = () => {
             <table className="min-w-full divide-y divide-gray-200 text-sm">
               <thead className="bg-gray-50 text-gray-700 font-semibold border-b border-gray-200">
                 <tr>
-                  <th className="px-4 py-3 text-left w-16">Score</th>
-                  <th className="px-4 py-3 text-left w-24">Status</th>
-                  <th className="px-4 py-3 text-left min-w-[200px]">Candidate</th>
-                  <th className="px-4 py-3 text-left w-32">Current Role</th>
-                  <th className="px-4 py-3 text-left w-20">Exp.</th>
-                  <th className="px-4 py-3 text-left w-32">Education</th>
-                  <th className="px-4 py-3 text-left min-w-[200px]">Skills</th>
-                  <th className="px-4 py-3 text-left w-24">Location</th>
+                  {[
+                    { key: 'score', label: 'Score', width: 'w-16' },
+                    { key: 'status', label: 'Status', width: 'w-24' },
+                    { key: 'name', label: 'Candidate', width: 'min-w-[200px]' },
+                    { key: 'gender', label: 'Gender', width: 'w-20' },
+                    { key: 'currentRole', label: 'Current Role', width: 'w-32' },
+                    { key: 'experience', label: 'Exp.', width: 'w-20' },
+                    { key: 'education', label: 'Education', width: 'w-32' },
+                    { key: 'skills', label: 'Skills & Projects', width: 'min-w-[200px]' },
+                    { key: 'location', label: 'Location', width: 'w-24' },
+                  ].map(({ key, label, width }) => (
+                    <th
+                      key={key}
+                      onClick={() => handleSort(key)}
+                      className={`px-4 py-3 text-left cursor-pointer hover:bg-gray-100 transition-colors ${width}`}
+                    >
+                      <div className="flex items-center gap-1">
+                        {label}
+                        {sortConfig.key === key ? (
+                          sortConfig.direction === 'asc' ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-gray-400 opacity-50" />
+                        )}
+                      </div>
+                    </th>
+                  ))}
                   <th className="px-4 py-3 text-right sticky right-0 bg-gray-50">Action</th>
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
                 {filteredCandidates.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-6 py-12 text-center text-gray-500">
+                    <td colSpan={10} className="px-6 py-12 text-center text-gray-500">
                       No candidates found matching your filters.
                     </td>
                   </tr>
@@ -435,12 +497,22 @@ export const Shortlister: React.FC = () => {
                         <div className="text-xs text-gray-500 mt-0.5 space-y-0.5">
                           {c.analysis?.email && <div className="flex items-center"><Mail className="w-3 h-3 mr-1 opacity-60" />{c.analysis.email}</div>}
                           {c.analysis?.contact && <div className="flex items-center"><Phone className="w-3 h-3 mr-1 opacity-60" />{c.analysis.contact}</div>}
-                          {c.analysis?.linkedin && (
-                            <a href={c.analysis.linkedin} target="_blank" rel="noopener noreferrer" className="flex items-center text-blue-600 hover:underline">
-                              <Linkedin className="w-3 h-3 mr-1 opacity-60" />Profile
-                            </a>
-                          )}
+                          <div className="flex gap-2 mt-1">
+                            {c.analysis?.linkedin && (
+                              <a href={c.analysis.linkedin} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:text-blue-800" title="LinkedIn">
+                                <Linkedin className="w-3.5 h-3.5" />
+                              </a>
+                            )}
+                            {c.analysis?.socialLinks?.map((link, idx) => (
+                              <a key={idx} href={link} target="_blank" rel="noopener noreferrer" className="text-gray-500 hover:text-gray-800" title="Social Link">
+                                <Globe className="w-3.5 h-3.5" />
+                              </a>
+                            ))}
+                          </div>
                         </div>
+                      </td>
+                      <td className="px-4 py-3 align-top text-xs text-gray-600 capitalize">
+                        {c.analysis?.gender || '-'}
                       </td>
                       <td className="px-4 py-3 align-top">
                         <div className="text-gray-900 font-medium text-xs">{c.analysis?.currentDesignation || '-'}</div>
@@ -456,14 +528,23 @@ export const Shortlister: React.FC = () => {
                         </div>
                       </td>
                       <td className="px-4 py-3 align-top">
-                        <div className="flex flex-wrap gap-1">
-                          {c.analysis?.skills.slice(0, 4).map((skill, i) => (
-                            <span key={i} className="px-1.5 py-0.5 rounded text-[10px] uppercase font-medium bg-gray-100 text-gray-600 border border-gray-200">
-                              {skill}
-                            </span>
-                          ))}
-                          {(c.analysis?.skills.length || 0) > 4 && (
-                            <span className="text-[10px] text-gray-400 self-center">+{c.analysis!.skills.length - 4}</span>
+                        <div className="flex flex-col gap-2">
+                          <div className="flex flex-wrap gap-1">
+                            {c.analysis?.skills.slice(0, 4).map((skill, i) => (
+                              <span key={i} className="px-1.5 py-0.5 rounded text-[10px] uppercase font-medium bg-gray-100 text-gray-600 border border-gray-200">
+                                {skill}
+                              </span>
+                            ))}
+                            {(c.analysis?.skills.length || 0) > 4 && (
+                              <span className="text-[10px] text-gray-400 self-center">+{c.analysis!.skills.length - 4}</span>
+                            )}
+                          </div>
+                          {c.analysis?.projects && c.analysis.projects.length > 0 && (
+                            <div className="text-[10px] text-gray-500 italic flex items-center gap-1">
+                              <Briefcase className="w-3 h-3 text-gray-400" />
+                              Proj: {c.analysis.projects.slice(0, 1).map(p => p.name).join(', ')}
+                              {c.analysis.projects.length > 1 && ` +${c.analysis.projects.length - 1}`}
+                            </div>
                           )}
                         </div>
                       </td>
